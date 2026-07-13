@@ -1,0 +1,12 @@
+{
+  "name": "MoodCanvas AI",
+  "short_name": "MoodCanvas",
+  "description": "공간 이미지를 분석해 재료와 분위기를 파악하고 무드보드를 생성하는 앱",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FAF8F4",
+  "theme_color": "#221F1B",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

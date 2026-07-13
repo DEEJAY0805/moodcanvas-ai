@@ -3,8 +3,12 @@ const state = {
     apiKey: '',
     images: [],
     analysisResults: [],
-    currentAnalyzingIndex: 0
+    currentAnalyzingIndex: 0,
+    currentView: 'home'
 };
+
+const HISTORY_KEY = 'moodcanvasHistory';
+const MAX_HISTORY_ENTRIES = 8;
 
 // DOM Elements
 const dropZone = document.getElementById('dropZone');
@@ -23,6 +27,24 @@ const errorContainer = document.getElementById('errorContainer');
 const apiKeyInput = document.getElementById('apiKey');
 const loadingText = document.getElementById('loadingText');
 const demoModeLabel = document.getElementById('demoModeLabel');
+const modeBadge = document.getElementById('modeBadge');
+const topBarTitle = document.getElementById('topBarTitle');
+const backBtn = document.getElementById('backBtn');
+const statHistoryCount = document.getElementById('statHistoryCount');
+const statImageCount = document.getElementById('statImageCount');
+const homeRecentList = document.getElementById('homeRecentList');
+const historyEmpty = document.getElementById('historyEmpty');
+const historyList = document.getElementById('historyList');
+const historyDetail = document.getElementById('historyDetail');
+const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+const resetAppBtn = document.getElementById('resetAppBtn');
+
+const VIEW_TITLES = {
+    home: 'MoodCanvas AI',
+    create: '새 무드보드 만들기',
+    history: '히스토리',
+    settings: '설정'
+};
 
 // API Configuration
 const CLAUDE_API_URL = 'https://api.anthropic.com/v1/messages';
@@ -32,16 +54,245 @@ const MODEL = 'claude-3-5-sonnet-20241022';
 document.addEventListener('DOMContentLoaded', () => {
     setupEventListeners();
     loadApiKeyFromStorage();
+    showView('home');
+    renderHomeDashboard();
+    renderHistoryList();
 });
 
+// ---------- View Router ----------
+function showView(name) {
+    document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
+    const target = document.getElementById(`view-${name}`);
+    if (target) target.classList.add('active');
+
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.nav === name);
+    });
+
+    backBtn.classList.toggle('hidden', name === 'home');
+    backBtn.classList.toggle('flex', name !== 'home');
+    topBarTitle.textContent = VIEW_TITLES[name] || 'MoodCanvas AI';
+
+    state.currentView = name;
+
+    if (name === 'home') renderHomeDashboard();
+    if (name === 'create') updateModeBanner();
+    if (name === 'history') {
+        historyDetail.classList.add('hidden');
+        renderHistoryList();
+    }
+
+    window.scrollTo(0, 0);
+}
+
+function navigateBack() {
+    showView('home');
+}
+
+function updateModeBanner() {
+    if (modeBadge) {
+        modeBadge.textContent = state.apiKey ? 'API 연결됨' : 'DEMO MODE';
+    }
+}
+
+// ---------- Step Indicator ----------
+function setStep(n) {
+    document.querySelectorAll('#stepRow .step').forEach(el => {
+        const s = parseInt(el.dataset.step, 10);
+        el.classList.remove('current', 'done');
+        if (s < n) el.classList.add('done');
+        else if (s === n) el.classList.add('current');
+    });
+}
+
+// ---------- History ----------
+function loadHistory() {
+    try {
+        return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    } catch (e) {
+        return [];
+    }
+}
+
+function saveMoodboardToHistory(data) {
+    const history = loadHistory();
+    const entry = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        createdAt: Date.now(),
+        images: state.images.map(img => ({ name: img.name, data: img.data })),
+        materials: data.materials,
+        colorTemp: data.colorTemp,
+        styles: data.styles,
+        colors: data.colors,
+        keywords: data.keywords
+    };
+    history.unshift(entry);
+    while (history.length > MAX_HISTORY_ENTRIES) history.pop();
+
+    try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    } catch (e) {
+        showError('저장 공간이 부족해 히스토리에 저장하지 못했습니다');
+        return;
+    }
+    renderHomeDashboard();
+}
+
+function deleteHistoryEntry(id, event) {
+    if (event) event.stopPropagation();
+    const history = loadHistory().filter(item => item.id !== id);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    renderHistoryList();
+    renderHomeDashboard();
+}
+
+function clearAllHistory() {
+    if (!confirm('저장된 모든 히스토리를 삭제하시겠습니까?')) return;
+    localStorage.removeItem(HISTORY_KEY);
+    renderHistoryList();
+    renderHomeDashboard();
+}
+
+function renderHomeDashboard() {
+    const history = loadHistory();
+    statHistoryCount.textContent = history.length;
+    statImageCount.textContent = history.reduce((sum, item) => sum + (item.images ? item.images.length : 0), 0);
+
+    homeRecentList.innerHTML = '';
+    if (history.length === 0) {
+        homeRecentList.innerHTML = `<p class="text-xs col-span-2 sm:col-span-4" style="color: var(--ink-soft);">아직 만든 무드보드가 없습니다</p>`;
+        return;
+    }
+    history.slice(0, 4).forEach(entry => {
+        const thumb = document.createElement('div');
+        thumb.className = 'cursor-pointer';
+        thumb.onclick = () => { showView('history'); openHistoryDetail(entry.id); };
+        thumb.innerHTML = `
+            <div class="rounded-lg overflow-hidden aspect-square" style="border: 1px solid var(--line);">
+                <img src="${entry.images[0] ? entry.images[0].data : ''}" class="w-full h-full object-cover">
+            </div>
+            <p class="text-[11px] mt-1.5 truncate" style="color: var(--ink-soft);">${formatHistoryDate(entry.createdAt)}</p>
+        `;
+        homeRecentList.appendChild(thumb);
+    });
+}
+
+function formatHistoryDate(ts) {
+    const d = new Date(ts);
+    return d.toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' }) + ' ' + d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function renderHistoryList() {
+    const history = loadHistory();
+    historyList.innerHTML = '';
+    historyDetail.classList.add('hidden');
+    historyList.style.display = '';
+
+    if (history.length === 0) {
+        historyEmpty.classList.remove('hidden');
+        historyList.style.display = 'none';
+        return;
+    }
+    historyEmpty.classList.add('hidden');
+    historyList.style.display = 'grid';
+
+    history.forEach(entry => {
+        const card = document.createElement('div');
+        card.className = 'card p-4 cursor-pointer fade-in';
+        card.onclick = () => openHistoryDetail(entry.id);
+        card.innerHTML = `
+            <div class="flex gap-4">
+                <div class="rounded-lg overflow-hidden flex-shrink-0" style="width: 72px; height: 72px; border: 1px solid var(--line);">
+                    <img src="${entry.images[0] ? entry.images[0].data : ''}" class="w-full h-full object-cover">
+                </div>
+                <div class="flex-1 min-w-0">
+                    <div class="flex justify-between items-start gap-2">
+                        <p class="text-xs" style="color: var(--ink-soft);">${formatHistoryDate(entry.createdAt)}</p>
+                        <button class="text-xs flex-shrink-0" style="color: var(--ink-soft);" onclick="deleteHistoryEntry('${entry.id}', event)">삭제</button>
+                    </div>
+                    <p class="text-sm font-semibold mt-1 truncate">${(entry.materials || []).slice(0, 2).join(', ') || '분석 결과'}</p>
+                    <div class="flex flex-wrap gap-1.5 mt-2">
+                        ${(entry.styles || []).slice(0, 3).map(s => `<span class="mood-tag" style="padding:3px 10px; font-size:11px;">${s}</span>`).join('')}
+                    </div>
+                </div>
+            </div>
+        `;
+        historyList.appendChild(card);
+    });
+}
+
+function openHistoryDetail(id) {
+    const entry = loadHistory().find(item => item.id === id);
+    if (!entry) return;
+
+    historyList.style.display = 'none';
+    historyEmpty.classList.add('hidden');
+    historyDetail.classList.remove('hidden');
+
+    historyDetail.innerHTML = `
+        <button class="btn-secondary px-4 py-2 rounded-lg text-xs font-semibold mb-6" onclick="renderHistoryList()">← 목록으로</button>
+        <p class="text-xs mb-4" style="color: var(--ink-soft);">${formatHistoryDate(entry.createdAt)}</p>
+
+        <div class="mb-8 pb-8" style="border-bottom: 1px solid var(--line);">
+            <h3 class="font-serif-kr text-lg font-semibold mb-4">이미지</h3>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                ${entry.images.map(img => `<img src="${img.data}" alt="${img.name}" class="w-full h-40 object-cover rounded-lg" style="border: 1px solid var(--line);">`).join('')}
+            </div>
+        </div>
+
+        <div class="mb-8 pb-8" style="border-bottom: 1px solid var(--line);">
+            <h3 class="font-serif-kr text-lg font-semibold mb-4">색상 팔레트</h3>
+            <div class="flex gap-3 flex-wrap">
+                ${(entry.colors || []).map(color => `
+                    <div class="flex flex-col items-center">
+                        <div class="color-box w-14 h-14 cursor-pointer" style="background-color: ${color.hex}; border: 1px solid var(--line);" onclick="copyToClipboard('${color.hex}')"></div>
+                        <p class="text-[11px] font-mono mt-2">${color.hex}</p>
+                    </div>
+                `).join('')}
+            </div>
+        </div>
+
+        <div class="mb-8 pb-8" style="border-bottom: 1px solid var(--line);">
+            <h3 class="font-serif-kr text-lg font-semibold mb-4">키워드</h3>
+            <div class="flex flex-wrap gap-2">
+                ${(entry.keywords || []).map(k => `<span class="mood-tag">${k}</span>`).join('')}
+            </div>
+        </div>
+
+        <div class="flex flex-col gap-3">
+            <button class="btn-primary py-3.5 rounded-lg text-sm font-semibold" onclick="viewHistoryMoodboard('${entry.id}')">바로 보기</button>
+            <button class="btn-secondary px-6 py-3 rounded-lg text-sm font-semibold" onclick="downloadHistoryMoodboard('${entry.id}')">저장 (HTML)</button>
+        </div>
+    `;
+}
+
 function setupEventListeners() {
+    // Bottom nav / history / settings
+    clearHistoryBtn.addEventListener('click', clearAllHistory);
+    resetAppBtn.addEventListener('click', () => {
+        if (!confirm('API 키와 모든 히스토리를 삭제하시겠습니까?')) return;
+        localStorage.removeItem(HISTORY_KEY);
+        localStorage.removeItem('claudeApiKey');
+        state.apiKey = '';
+        apiKeyInput.value = '';
+        updateDemoModeLabel();
+        updateModeBanner();
+        renderHistoryList();
+        renderHomeDashboard();
+        showSuccess('모든 데이터가 초기화되었습니다');
+    });
+
     // API Key Management
     apiKeyInput.addEventListener('change', (e) => {
         state.apiKey = e.target.value;
         localStorage.setItem('claudeApiKey', state.apiKey);
         updateDemoModeLabel();
+        updateModeBanner();
     });
-    apiKeyInput.addEventListener('input', updateDemoModeLabel);
+    apiKeyInput.addEventListener('input', () => {
+        updateDemoModeLabel();
+        updateModeBanner();
+    });
 
     // Image Upload
     dropZone.addEventListener('click', () => imageInput.click());
@@ -74,6 +325,7 @@ function loadApiKeyFromStorage() {
         apiKeyInput.value = savedKey;
     }
     updateDemoModeLabel();
+    updateModeBanner();
 }
 
 function updateDemoModeLabel() {
@@ -169,12 +421,12 @@ function renderImages() {
         const imageCard = document.createElement('div');
         imageCard.className = 'relative group fade-in';
         imageCard.innerHTML = `
-            <div class="relative bg-gray-100 rounded-lg overflow-hidden aspect-square">
+            <div class="relative rounded-lg overflow-hidden aspect-square" style="background: var(--ivory); border: 1px solid var(--line);">
                 <img src="${image.data}" alt="${image.name}" class="w-full h-full object-cover">
-                ${image.analysis ? '<div class="absolute inset-0 bg-green-500 bg-opacity-20 flex items-center justify-center"><span class="text-white font-bold text-2xl">✓</span></div>' : ''}
+                ${image.analysis ? '<div class="absolute inset-0 flex items-center justify-center" style="background: rgba(34,31,27,0.35);"><span class="text-white font-semibold text-xl">✓</span></div>' : ''}
             </div>
-            <p class="text-xs text-gray-600 mt-2 truncate">${image.name}</p>
-            <button class="absolute top-2 right-2 bg-red-500 text-white p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity" onclick="removeImage(${image.id})">
+            <p class="text-xs mt-2 truncate" style="color: var(--ink-soft);">${image.name}</p>
+            <button class="absolute top-2 right-2 w-6 h-6 flex items-center justify-center rounded-full text-xs opacity-0 group-hover:opacity-100 transition-opacity" style="background: var(--ink); color: var(--ivory);" onclick="removeImage(${image.id})">
                 ✕
             </button>
         `;
@@ -208,6 +460,7 @@ async function analyzeImages() {
 
     analyzeBtn.disabled = true;
     loadingState.classList.remove('hidden');
+    setStep(2);
     state.analysisResults = [];
 
     for (let i = 0; i < state.images.length; i++) {
@@ -231,6 +484,9 @@ async function analyzeImages() {
     if (state.analysisResults.length > 0) {
         renderAnalysisResults();
         generateMoodboard();
+        setStep(3);
+    } else {
+        setStep(1);
     }
 }
 
@@ -602,44 +858,44 @@ function renderAnalysisResults() {
     state.analysisResults.forEach((result, index) => {
         const image = state.images.find(img => img.id === result.id);
         const resultCard = document.createElement('div');
-        resultCard.className = 'bg-white rounded-lg shadow-sm p-6 fade-in';
+        resultCard.className = 'card p-6 sm:p-7 fade-in';
 
         resultCard.innerHTML = `
-            <div class="flex gap-6">
+            <div class="flex flex-col sm:flex-row gap-6">
                 <!-- Image Preview -->
                 <div class="flex-shrink-0">
-                    <img src="${image.data}" alt="${image.name}" class="w-32 h-32 object-cover rounded-lg">
+                    <img src="${image.data}" alt="${image.name}" class="w-full sm:w-32 h-40 sm:h-32 object-cover rounded-lg">
                 </div>
 
                 <!-- Analysis Details -->
-                <div class="flex-1">
-                    <h3 class="text-lg font-semibold text-gray-800 mb-4">${image.name}</h3>
+                <div class="flex-1 min-w-0">
+                    <h3 class="font-serif-kr text-lg font-semibold mb-4 truncate">${image.name}</h3>
 
                     ${(result.primary_material.confidence < LOW_CONFIDENCE_THRESHOLD || (result._consensus && result._consensus.agreement < result._consensus.passes)) ? `
-                        <div class="bg-yellow-50 border border-yellow-300 text-yellow-800 text-xs px-3 py-2 rounded mb-4">
-                            ⚠️ 이 결과는 신뢰도가 낮습니다${result._consensus && result._consensus.passes > 1 ? ` (${result._consensus.passes}회 중 ${result._consensus.agreement}회만 일치)` : ''}. 더 밝고 선명한 각도의 사진으로 재분석해보세요.
+                        <div class="text-xs px-3 py-2 rounded-lg mb-4" style="background: #FBF3E6; border: 1px solid #E8CDA0; color: #8A6740;">
+                            이 결과는 신뢰도가 낮습니다${result._consensus && result._consensus.passes > 1 ? ` (${result._consensus.passes}회 중 ${result._consensus.agreement}회만 일치)` : ''}. 더 밝고 선명한 각도의 사진으로 재분석해보세요.
                         </div>
                     ` : ''}
 
                     <!-- Primary Material -->
                     <div class="mb-6">
-                        <h4 class="text-sm font-semibold text-gray-700 mb-2">주 재료</h4>
-                        <div class="bg-gray-50 p-3 rounded mb-2">
+                        <h4 class="text-xs font-semibold uppercase tracking-wide mb-2" style="color: var(--ink-soft);">주 재료</h4>
+                        <div class="p-3 rounded-lg mb-2" style="background: var(--ivory); border: 1px solid var(--line);">
                             <div class="flex justify-between items-center">
-                                <span class="font-medium text-gray-800">${result.primary_material.type}</span>
-                                <span class="text-sm text-gray-600">${result.primary_material.confidence}%</span>
+                                <span class="font-medium">${result.primary_material.type}</span>
+                                <span class="text-sm" style="color: var(--ink-soft);">${result.primary_material.confidence}%</span>
                             </div>
                             <div class="confidence-bar mt-2" style="width: ${result.primary_material.confidence}%"></div>
                         </div>
                         ${result.primary_material.options && result.primary_material.options.length > 0 ? `
-                            <p class="text-xs text-gray-600 mt-2">다른 옵션: ${result.primary_material.options.map(opt => `${opt.name} (${opt.probability}%)`).join(', ')}</p>
+                            <p class="text-xs mt-2" style="color: var(--ink-soft);">다른 옵션: ${result.primary_material.options.map(opt => `${opt.name} (${opt.probability}%)`).join(', ')}</p>
                         ` : ''}
                     </div>
 
                     <!-- Secondary Materials -->
                     ${result.secondary_materials && result.secondary_materials.length > 0 ? `
                         <div class="mb-6">
-                            <h4 class="text-sm font-semibold text-gray-700 mb-2">보조 재료</h4>
+                            <h4 class="text-xs font-semibold uppercase tracking-wide mb-2" style="color: var(--ink-soft);">보조 재료</h4>
                             <div class="flex flex-wrap gap-2">
                                 ${result.secondary_materials.map(material => `
                                     <span class="mood-tag">${material}</span>
@@ -650,18 +906,18 @@ function renderAnalysisResults() {
 
                     <!-- Mood Analysis -->
                     <div class="mb-6">
-                        <h4 class="text-sm font-semibold text-gray-700 mb-3">분위기 분석</h4>
-                        <div class="grid grid-cols-2 gap-4">
-                            <div class="bg-gray-50 p-3 rounded">
-                                <p class="text-xs text-gray-600 font-medium">색상 온도</p>
-                                <p class="text-sm font-semibold text-gray-800 mt-1">${result.mood.color_temperature}</p>
+                        <h4 class="text-xs font-semibold uppercase tracking-wide mb-3" style="color: var(--ink-soft);">분위기 분석</h4>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div class="p-3 rounded-lg" style="background: var(--ivory); border: 1px solid var(--line);">
+                                <p class="text-xs font-medium" style="color: var(--ink-soft);">색상 온도</p>
+                                <p class="text-sm font-semibold mt-1">${result.mood.color_temperature}</p>
                             </div>
-                            <div class="bg-gray-50 p-3 rounded">
-                                <p class="text-xs text-gray-600 font-medium">에너지</p>
-                                <p class="text-sm font-semibold text-gray-800 mt-1">${result.mood.energy}</p>
+                            <div class="p-3 rounded-lg" style="background: var(--ivory); border: 1px solid var(--line);">
+                                <p class="text-xs font-medium" style="color: var(--ink-soft);">에너지</p>
+                                <p class="text-sm font-semibold mt-1">${result.mood.energy}</p>
                             </div>
-                            <div class="bg-gray-50 p-3 rounded col-span-2">
-                                <p class="text-xs text-gray-600 font-medium mb-2">스타일</p>
+                            <div class="p-3 rounded-lg col-span-2" style="background: var(--ivory); border: 1px solid var(--line);">
+                                <p class="text-xs font-medium mb-2" style="color: var(--ink-soft);">스타일</p>
                                 <div class="flex flex-wrap gap-2">
                                     ${result.mood.styles.map(style => `
                                         <span class="mood-tag">${style}</span>
@@ -673,12 +929,12 @@ function renderAnalysisResults() {
 
                     <!-- Color Palette -->
                     <div>
-                        <h4 class="text-sm font-semibold text-gray-700 mb-3">색상 팔레트</h4>
-                        <div class="flex gap-2">
+                        <h4 class="text-xs font-semibold uppercase tracking-wide mb-3" style="color: var(--ink-soft);">색상 팔레트</h4>
+                        <div class="flex gap-2 flex-wrap">
                             ${result.colors.map(color => `
                                 <div class="text-center">
-                                    <div class="color-box w-12 h-12 border border-gray-300" style="background-color: ${color.hex}"></div>
-                                    <p class="text-xs text-gray-600 mt-1 font-mono">${color.hex}</p>
+                                    <div class="color-box w-11 h-11" style="background-color: ${color.hex}; border: 1px solid var(--line);"></div>
+                                    <p class="text-[11px] mt-1 font-mono" style="color: var(--ink-soft);">${color.hex}</p>
                                 </div>
                             `).join('')}
                         </div>
@@ -717,72 +973,96 @@ function generateMoodboard() {
     const majorColorTemp = getMostCommon(colorTemperatures);
 
     moodboard.innerHTML = `
-        <div class="mb-8 pb-8 border-b border-gray-200">
-            <h3 class="text-2xl font-bold text-gray-800 mb-4">분석 요약</h3>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div class="bg-gradient-to-br from-amber-50 to-amber-100 p-6 rounded-lg">
-                    <p class="text-xs font-semibold text-amber-900 mb-2">주 재료</p>
-                    <p class="text-lg font-bold text-amber-900">${Array.from(allMaterials).slice(0, 3).join(', ')}</p>
+        <div class="mb-10 pb-10" style="border-bottom: 1px solid var(--line);">
+            <h3 class="font-serif-kr text-xl font-semibold mb-5">분석 요약</h3>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="p-6 rounded-lg" style="background: var(--ivory); border: 1px solid var(--line);">
+                    <p class="text-xs font-semibold uppercase tracking-wide mb-2" style="color: var(--brass-dark);">주 재료</p>
+                    <p class="text-base font-semibold">${Array.from(allMaterials).slice(0, 3).join(', ')}</p>
                 </div>
-                <div class="bg-gradient-to-br from-blue-50 to-blue-100 p-6 rounded-lg">
-                    <p class="text-xs font-semibold text-blue-900 mb-2">색상 온도</p>
-                    <p class="text-lg font-bold text-blue-900">${majorColorTemp}</p>
+                <div class="p-6 rounded-lg" style="background: var(--ivory); border: 1px solid var(--line);">
+                    <p class="text-xs font-semibold uppercase tracking-wide mb-2" style="color: var(--brass-dark);">색상 온도</p>
+                    <p class="text-base font-semibold">${majorColorTemp}</p>
                 </div>
-                <div class="bg-gradient-to-br from-purple-50 to-purple-100 p-6 rounded-lg">
-                    <p class="text-xs font-semibold text-purple-900 mb-2">스타일</p>
-                    <p class="text-lg font-bold text-purple-900">${Array.from(allStyles).join(', ')}</p>
+                <div class="p-6 rounded-lg" style="background: var(--ivory); border: 1px solid var(--line);">
+                    <p class="text-xs font-semibold uppercase tracking-wide mb-2" style="color: var(--brass-dark);">스타일</p>
+                    <p class="text-base font-semibold">${Array.from(allStyles).join(', ')}</p>
                 </div>
             </div>
         </div>
 
         <!-- Mood Images -->
-        <div class="mb-8 pb-8 border-b border-gray-200">
-            <h3 class="text-xl font-bold text-gray-800 mb-4">분석된 이미지</h3>
+        <div class="mb-10 pb-10" style="border-bottom: 1px solid var(--line);">
+            <h3 class="font-serif-kr text-lg font-semibold mb-5">분석된 이미지</h3>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-4">
                 ${state.images.map(img => `
-                    <img src="${img.data}" alt="${img.name}" class="w-full h-40 object-cover rounded-lg shadow">
+                    <img src="${img.data}" alt="${img.name}" class="w-full h-40 object-cover rounded-lg" style="border: 1px solid var(--line);">
                 `).join('')}
             </div>
         </div>
 
         <!-- Color Palette -->
-        <div class="mb-8 pb-8 border-b border-gray-200">
-            <h3 class="text-xl font-bold text-gray-800 mb-4">대표 색상 팔레트</h3>
+        <div class="mb-10 pb-10" style="border-bottom: 1px solid var(--line);">
+            <h3 class="font-serif-kr text-lg font-semibold mb-5">대표 색상 팔레트</h3>
             <div class="flex gap-3 flex-wrap">
                 ${allColors.slice(0, 8).map(color => `
                     <div class="flex flex-col items-center">
-                        <div class="color-box w-16 h-16 border-2 border-gray-300 shadow-sm cursor-pointer"
-                             style="background-color: ${color.hex}"
+                        <div class="color-box w-16 h-16 cursor-pointer"
+                             style="background-color: ${color.hex}; border: 1px solid var(--line);"
                              onclick="copyToClipboard('${color.hex}')"></div>
-                        <p class="text-xs text-gray-700 font-mono mt-2">${color.hex}</p>
-                        <p class="text-xs text-gray-500">${color.name}</p>
+                        <p class="text-xs font-mono mt-2">${color.hex}</p>
+                        <p class="text-xs" style="color: var(--ink-soft);">${color.name}</p>
                     </div>
                 `).join('')}
             </div>
         </div>
 
         <!-- Keywords -->
-        <div class="mb-8 pb-8 border-b border-gray-200">
-            <h3 class="text-xl font-bold text-gray-800 mb-4">키워드 & 태그</h3>
+        <div class="mb-10 pb-10" style="border-bottom: 1px solid var(--line);">
+            <h3 class="font-serif-kr text-lg font-semibold mb-5">키워드 & 태그</h3>
             <div class="flex flex-wrap gap-2">
                 ${Array.from(allKeywords).map(keyword => `
-                    <span class="mood-tag cursor-pointer hover:bg-amber-300" title="${keyword}">${keyword}</span>
+                    <span class="mood-tag cursor-pointer" title="${keyword}">${keyword}</span>
                 `).join('')}
             </div>
         </div>
 
-        <!-- Download Section -->
-        <div class="flex gap-4">
-            <button class="px-6 py-3 bg-amber-600 text-white rounded-lg font-semibold hover:bg-amber-700 transition-colors"
-                    onclick="downloadMoodboard()">
-                ⬇️ 무드보드 다운로드 (HTML)
+        <!-- Actions -->
+        <div class="flex flex-col gap-3">
+            <button class="btn-primary py-3.5 rounded-lg text-sm font-semibold"
+                    onclick="viewMoodboardStandalone()">
+                바로 보기
             </button>
-            <button class="px-6 py-3 bg-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-400 transition-colors"
-                    onclick="printMoodboard()">
-                🖨️ 인쇄
-            </button>
+            <div class="flex gap-3">
+                <button class="btn-secondary flex-1 px-6 py-3 rounded-lg text-sm font-semibold"
+                        onclick="downloadMoodboard()">
+                    저장 (HTML)
+                </button>
+                <button class="btn-secondary flex-1 px-6 py-3 rounded-lg text-sm font-semibold"
+                        onclick="printMoodboard()">
+                    인쇄
+                </button>
+            </div>
         </div>
     `;
+
+    state.lastMoodboardData = {
+        images: state.images.map(img => ({ name: img.name, data: img.data })),
+        materials: Array.from(allMaterials),
+        colorTemp: majorColorTemp,
+        styles: Array.from(allStyles),
+        colors: allColors.slice(0, 8),
+        keywords: Array.from(allKeywords),
+        createdAtText: formatHistoryDate(Date.now())
+    };
+
+    saveMoodboardToHistory({
+        materials: Array.from(allMaterials),
+        colorTemp: majorColorTemp,
+        styles: Array.from(allStyles),
+        colors: allColors.slice(0, 8),
+        keywords: Array.from(allKeywords)
+    });
 }
 
 function getMostCommon(arr) {
@@ -798,8 +1078,140 @@ function copyToClipboard(text) {
     });
 }
 
-function downloadMoodboard() {
-    const html = document.documentElement.outerHTML;
+// 무드보드만 담은 독립적인 HTML 문서를 생성 (앱 전체가 아닌 결과물만)
+function buildMoodboardDocument(data) {
+    return `<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MoodCanvas 무드보드</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css" />
+<style>
+  :root{--ink:#221F1B;--ink-soft:#6E665C;--ivory:#FAF8F4;--surface:#FFFFFF;--line:#E7E2D9;--brass:#A9825A;--brass-dark:#8A6740;--brass-soft:#F1E7D8;}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  html,body{width:100%;height:100%;}
+  body{font-family:'Pretendard Variable','Pretendard',-apple-system,sans-serif;background:var(--ivory);color:var(--ink);-webkit-font-smoothing:antialiased;}
+  .font-serif{font-family:'Noto Serif KR',serif;}
+  .wrap{min-height:100vh;padding:48px;background:var(--ivory);}
+  .container{max-width:1200px;margin:0 auto;}
+  .header{margin-bottom:48px;}
+  .title-main{font-size:48px;font-weight:700;letter-spacing:2px;margin-bottom:4px;}
+  .title-sub{font-size:13px;letter-spacing:1px;color:var(--ink-soft);text-transform:uppercase;margin-bottom:24px;}
+  .divider{width:80px;height:1px;background:var(--brass);margin-bottom:24px;}
+  .content{display:grid;grid-template-columns:280px 1fr;gap:64px;align-items:start;}
+  .sidebar{padding-right:24px;}
+  .sidebar-section{margin-bottom:36px;}
+  .sidebar-label{font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--brass-dark);margin-bottom:12px;}
+  .sidebar-value{font-size:13px;line-height:1.6;color:var(--ink);margin-bottom:8px;}
+  .main{background:white;border:1px solid var(--line);border-radius:2px;padding:48px;}
+  .section{margin-bottom:48px;}
+  .section:last-child{margin-bottom:0;}
+  .section-title{font-size:16px;font-weight:600;margin-bottom:20px;letter-spacing:.5px;}
+  .img-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:32px;}
+  .img-grid img{width:100%;height:200px;object-fit:cover;border:1px solid var(--line);}
+  .palette-container{display:flex;gap:24px;align-items:flex-start;}
+  .palette-strip{display:flex;flex-direction:column;gap:0;border:1px solid var(--line);}
+  .swatch{width:160px;height:80px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);}
+  .swatch:last-child{border-bottom:none;}
+  .swatch-info{padding:8px 12px;font-size:10px;font-family:monospace;color:var(--ink-soft);background:var(--ivory);}
+  .tags{display:flex;flex-wrap:wrap;gap:8px;}
+  .tag{display:inline-block;background:var(--brass-soft);color:var(--brass-dark);padding:6px 12px;font-size:11px;font-weight:500;border-radius:2px;}
+  .footer{text-align:center;font-size:10px;color:var(--ink-soft);margin-top:48px;padding-top:24px;border-top:1px solid var(--line);}
+  @media (max-width:900px){.content{grid-template-columns:1fr;gap:32px;} .sidebar{padding-right:0;} .img-grid{grid-template-columns:repeat(2,1fr);} .palette-container{flex-direction:column;}}
+  @media (max-width:640px){.wrap{padding:24px;} .title-main{font-size:32px;} .content{gap:24px;} .main{padding:24px;} .img-grid{grid-template-columns:1fr;}}
+  @media print{body{background:#fff;} .wrap{padding:40px;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="container">
+    <div class="header">
+      <div class="title-main font-serif">무드보드</div>
+      <div class="title-sub">인테리어 컨셉트</div>
+      <div class="divider"></div>
+    </div>
+
+    <div class="content">
+      <div class="sidebar">
+        <div class="sidebar-section">
+          <div class="sidebar-label">재료</div>
+          ${(data.materials || []).map(m => `<div class="sidebar-value">• ${m}</div>`).join('')}
+        </div>
+        <div class="sidebar-section">
+          <div class="sidebar-label">색상 감각</div>
+          <div class="sidebar-value">${data.colorTemp || ''}</div>
+        </div>
+        <div class="sidebar-section">
+          <div class="sidebar-label">스타일</div>
+          ${(data.styles || []).map(s => `<div class="sidebar-value">• ${s}</div>`).join('')}
+        </div>
+        <div class="sidebar-section">
+          <div class="sidebar-label">생성일</div>
+          <div class="sidebar-value">${data.createdAtText || ''}</div>
+        </div>
+      </div>
+
+      <div class="main">
+        <div class="section">
+          <div class="img-grid">
+            ${(data.images || []).map(img => `<img src="${img.data}" alt="${img.name}">`).join('')}
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title font-serif">색상 팔레트</div>
+          <div class="palette-container">
+            <div class="palette-strip">
+              ${(data.colors || []).map(c => `
+                <div class="swatch" style="background:${c.hex};"></div>
+              `).join('')}
+            </div>
+            <div>
+              ${(data.colors || []).map(c => `
+                <div class="swatch-info">${c.hex}<br>${c.name || ''}</div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-title font-serif">키워드</div>
+          <div class="tags">
+            ${(data.keywords || []).map(k => `<span class="tag">${k}</span>`).join('')}
+          </div>
+        </div>
+
+        <div class="footer">
+          MoodCanvas AI — Claude Vision을 사용한 공간 디자인 분석
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+function openMoodboardWindow(data) {
+    if (!data) return;
+    const html = buildMoodboardDocument(data);
+    const blob = new Blob([html], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function saveMoodboardFile(data) {
+    if (!data) return;
+    const html = buildMoodboardDocument(data);
     const blob = new Blob([html], { type: 'text/html' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -807,6 +1219,36 @@ function downloadMoodboard() {
     a.download = `moodboard-${Date.now()}.html`;
     a.click();
     URL.revokeObjectURL(url);
+}
+
+function viewMoodboardStandalone() {
+    openMoodboardWindow(state.lastMoodboardData);
+}
+
+function downloadMoodboard() {
+    saveMoodboardFile(state.lastMoodboardData);
+}
+
+function historyEntryToMoodboardData(entry) {
+    return {
+        images: entry.images,
+        materials: entry.materials,
+        colorTemp: entry.colorTemp,
+        styles: entry.styles,
+        colors: entry.colors,
+        keywords: entry.keywords,
+        createdAtText: formatHistoryDate(entry.createdAt)
+    };
+}
+
+function viewHistoryMoodboard(id) {
+    const entry = loadHistory().find(e => e.id === id);
+    if (entry) openMoodboardWindow(historyEntryToMoodboardData(entry));
+}
+
+function downloadHistoryMoodboard(id) {
+    const entry = loadHistory().find(e => e.id === id);
+    if (entry) saveMoodboardFile(historyEntryToMoodboardData(entry));
 }
 
 function printMoodboard() {
@@ -821,15 +1263,16 @@ function clearAll() {
         resultsSection.classList.add('hidden');
         moodboardSection.classList.add('hidden');
         imageInput.value = '';
+        setStep(1);
     }
 }
 
 function showError(message) {
     const errorDiv = document.createElement('div');
-    errorDiv.className = 'bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded shadow-lg animate-fade-in';
+    errorDiv.className = 'fade-in px-4 py-3 rounded-lg text-sm';
+    errorDiv.style.cssText = 'background: #FDF2F2; border: 1px solid #E8B4B4; color: #A13A3A;';
     errorDiv.innerHTML = `
         <div class="flex items-start gap-3">
-            <span class="text-xl">❌</span>
             <span>${message}</span>
         </div>
     `;
@@ -844,10 +1287,10 @@ function showError(message) {
 
 function showSuccess(message) {
     const successDiv = document.createElement('div');
-    successDiv.className = 'bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded shadow-lg';
+    successDiv.className = 'fade-in px-4 py-3 rounded-lg text-sm';
+    successDiv.style.cssText = 'background: var(--brass-soft, #F1E7D8); border: 1px solid #D9C3A0; color: var(--brass-dark, #8A6740);';
     successDiv.innerHTML = `
         <div class="flex items-start gap-3">
-            <span class="text-xl">✓</span>
             <span>${message}</span>
         </div>
     `;
