@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MoodCanvas AI - 테스트 버전</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+            background: linear-gradient(135deg, #f5f3f0 0%, #faf8f6 100%);
+            min-height: 100vh;
+        }
+        .drag-over {
+            background-color: #e8dcc8 !important;
+            border-color: #8b7355 !important;
+        }
+        .loading-spinner {
+            border: 3px solid #f3e5d8;
+            border-top: 3px solid #8b7355;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .color-box {
+            border-radius: 8px;
+            transition: transform 0.2s;
+        }
+        .color-box:hover {
+            transform: scale(1.05);
+        }
+        .confidence-bar {
+            background: linear-gradient(90deg, #d4a574 0%, #8b7355 100%);
+            border-radius: 4px;
+            height: 6px;
+            overflow: hidden;
+        }
+        .fade-in {
+            animation: fadeIn 0.3s ease-in;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .mood-board {
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+        }
+        .mood-tag {
+            display: inline-block;
+            background: #f0e6d8;
+            color: #5c4033;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            margin-right: 8px;
+            margin-bottom: 8px;
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <div class="min-h-screen flex flex-col">
+        <!-- Header -->
+        <header class="bg-white shadow-sm sticky top-0 z-50">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+                <h1 class="text-3xl font-bold text-gray-800">🎨 MoodCanvas AI - 테스트 버전</h1>
+                <p class="text-gray-600 mt-1">공간 디자인 이미지를 업로드하면 AI가 자동으로 분석하고 무드보드를 생성합니다</p>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full">
+
+            <!-- API Key Input -->
+            <div class="bg-white rounded-lg shadow-sm p-6 mb-8">
+                <div class="flex justify-between items-center mb-2">
+                    <label class="block text-sm font-semibold text-gray-700">Claude API Key</label>
+                    <span id="demoModeLabel" class="hidden text-xs font-bold px-3 py-1 bg-blue-100 text-blue-700 rounded-full">📌 데모 모드</span>
+                </div>
+                <input
+                    type="password"
+                    id="apiKey"
+                    placeholder="sk-... (또는 빈 칸으로 둬서 데모 모드 사용)"
+                    class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-amber-500 focus:border-transparent"
+                >
+                <p class="text-xs text-gray-500 mt-2">⚠️ API 키는 브라우저에만 저장되며 서버로 전송되지 않습니다</p>
+                <p class="text-xs text-blue-600 mt-2">💡 API 키를 입력하지 않으면 샘플 분석 데이터로 데모 모드가 실행됩니다</p>
+            </div>
+
+            <!-- Image Upload Section -->
+            <div class="bg-white rounded-lg shadow-sm p-8 mb-8">
+                <h2 class="text-xl font-semibold text-gray-800 mb-6">📸 이미지 업로드</h2>
+
+                <div
+                    id="dropZone"
+                    class="border-2 border-dashed border-gray-300 rounded-lg p-12 text-center cursor-pointer transition-colors"
+                >
+                    <svg class="mx-auto h-12 w-12 text-gray-400 mb-4" stroke="currentColor" fill="none" viewBox="0 0 48 48">
+                        <path d="M28 8H12a4 4 0 00-4 4v20a4 4 0 004 4h24a4 4 0 004-4V20m-8-12l-4-4m0 0l-4 4m4-4v12m-10 16a5 5 0 1110 0 5 5 0 01-10 0z" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <p class="text-lg font-medium text-gray-700">드래그앤드롭 또는 클릭하여 이미지 선택</p>
+                    <p class="text-sm text-gray-500 mt-2">JPG, PNG, WebP (최대 10개)</p>
+                    <input
+                        type="file"
+                        id="imageInput"
+                        multiple
+                        accept="image/*"
+                        class="hidden"
+                    >
+                </div>
+            </div>
+
+            <!-- Uploaded Images Section -->
+            <div id="imagesSection" class="hidden mb-8">
+                <h2 class="text-xl font-semibold text-gray-800 mb-4">📷 업로드된 이미지</h2>
+                <div id="imagesList" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                    <!-- Images will be added here -->
+                </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div id="actionButtons" class="hidden flex gap-4 mb-8 flex-wrap">
+                <button
+                    id="analyzeBtn"
+                    class="px-6 py-3 bg-amber-600 text-white rounded-lg font-semibold hover:bg-amber-700 transition-colors flex items-center gap-2"
+                >
+                    <span>🔍</span>
+                    <span>분석 시작</span>
+                </button>
+                <button
+                    id="clearBtn"
+                    class="px-6 py-3 bg-gray-300 text-gray-700 rounded-lg font-semibold hover:bg-gray-400 transition-colors"
+                >
+                    🗑️ 초기화
+                </button>
+            </div>
+
+            <!-- Loading State -->
+            <div id="loadingState" class="hidden mb-8">
+                <div class="bg-blue-50 rounded-lg p-6 flex items-center gap-4">
+                    <div class="loading-spinner"></div>
+                    <div>
+                        <p class="font-semibold text-blue-900">분석 중...</p>
+                        <p class="text-sm text-blue-700" id="loadingText">이미지를 분석하고 있습니다. 잠시만 기다려주세요.</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Analysis Results Section -->
+            <div id="resultsSection" class="hidden mb-8 space-y-8">
+                <div id="analysisResults" class="space-y-6">
+                    <!-- Results will be added here -->
+                </div>
+            </div>
+
+            <!-- Moodboard Section -->
+            <div id="moodboardSection" class="hidden">
+                <h2 class="text-2xl font-semibold text-gray-800 mb-6">🎨 생성된 무드보드</h2>
+                <div id="moodboard" class="mood-board">
+                    <!-- Moodboard will be generated here -->
+                </div>
+            </div>
+
+            <!-- Error Messages -->
+            <div id="errorContainer" class="fixed top-4 right-4 space-y-2">
+                <!-- Error messages will be added here -->
+            </div>
+        </main>
+
+        <!-- Footer -->
+        <footer class="bg-white border-t border-gray-200 mt-12">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 text-center text-gray-600 text-sm">
+                <p>MoodCanvas AI - Claude Vision API를 사용한 공간 디자인 분석</p>
+            </div>
+        </footer>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

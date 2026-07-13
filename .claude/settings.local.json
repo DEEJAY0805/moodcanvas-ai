@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(awk '{ print length, NR }' \"C:\\\\Users\\\\msi\\\\AI 클러드\\\\routines\\\\morning-briefing\\\\briefing.html\")",
+      "WebFetch(domain:jasoseol.com)",
+      "WebFetch(domain:www.catch.co.kr)",
+      "mcp__claude-in-chrome__browser_batch",
+      "mcp__claude-in-chrome__get_page_text",
+      "mcp__claude-in-chrome__find",
+      "mcp__claude-in-chrome__navigate",
+      "mcp__claude-in-chrome__tabs_create_mcp",
+      "WebSearch",
+      "WebFetch(domain:linkareer.com)",
+      "WebFetch(domain:recruit.panocean.com)",
+      "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__list_teams",
+      "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__get_deployment",
+      "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__deploy_to_vercel",
+      "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__get_access_to_vercel_url",
+      "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__get_project"
+    ]
+  }
+}
