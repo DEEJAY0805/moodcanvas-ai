@@ -16,7 +16,8 @@
       "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__get_deployment",
       "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__deploy_to_vercel",
       "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__get_access_to_vercel_url",
-      "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__get_project"
+      "mcp__bc130e21-ce5b-4da6-9ee4-32164376b23e__get_project",
+      "mcp__visualize__read_me"
     ]
   }
 }
